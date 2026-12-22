@@ -456,6 +456,95 @@
         }
         .status-set { background: #e8f5e9; color: #2e7d32; }
         .status-unset { background: #fff3e0; color: #e65100; }
+
+        /* ── 手動更正：預設收合，入口做成低調文字，避免記分時誤觸 ── */
+        .manual-correct {
+            margin-top: 6px;
+            text-align: center;
+        }
+        .manual-correct summary {
+            display: inline-block;
+            font-size: 12px;
+            font-weight: normal;
+            color: #b0b0b0;
+            cursor: pointer;
+            padding: 4px 2px;
+            list-style: none;
+            text-decoration: underline;
+            text-underline-offset: 2px;
+        }
+        .manual-correct summary::-webkit-details-marker { display: none; }
+        .manual-correct summary::before { content: '▸ '; }
+        .manual-correct[open] { text-align: left; }
+        .manual-correct[open] summary {
+            color: #9e9e9e;
+            text-decoration: none;
+        }
+        .manual-correct[open] summary::before { content: '▾ '; }
+        .manual-hint {
+            font-size: 12px;
+            color: #999;
+            margin: 6px 0 12px;
+            line-height: 1.6;
+            font-weight: normal;
+        }
+        .manual-empty-note {
+            font-size: 12px;
+            color: #b0b0b0;
+            margin: 6px 0 10px;
+            line-height: 1.6;
+            font-weight: normal;
+        }
+        .manual-empty-note[hidden],
+        .manual-hint[hidden] { display: none !important; }
+        .manual-score-grid {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+        .manual-score-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            background: #fafafa;
+            border: 1px solid #eee;
+            border-radius: 8px;
+            padding: 8px 12px;
+        }
+        .manual-score-row label {
+            font-size: 14px;
+            font-weight: normal;
+            color: #666;
+        }
+        .manual-score-row input {
+            width: 110px;
+            font-size: 16px;
+            font-weight: bold;
+            text-align: right;
+            padding: 8px;
+        }
+        .manual-score-row input:disabled {
+            background: #eee;
+            color: #999;
+            cursor: not-allowed;
+        }
+        .manual-score-btn {
+            width: 100%;
+            padding: 10px;
+            background: none;
+            color: #888;
+            font-size: 13px;
+            font-weight: normal;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+        }
+        .manual-score-btn:disabled {
+            color: #ccc;
+            border-color: #eee;
+            cursor: not-allowed;
+        }
     </style>
 </head>
 <body>
@@ -552,6 +641,14 @@
             <tbody id="tableBody"></tbody>
         </table>
         <button id="deleteLastBtn" onclick="deleteLast()" style="color:red;background:none;text-decoration:underline;width:100%;margin-top:10px;">刪除最後一局</button>
+        <!-- 手動更正：記分有誤時才打開，直接改最後一局的累積分數；入口刻意做成低調文字，避免誤觸 -->
+        <details class="manual-correct" id="manualCorrectDetails" ontoggle="if(this.open) renderManualScoreInputs()">
+            <summary>手動更正</summary>
+            <p class="manual-hint" id="manualCorrectHint">改完數字按「更新累積分數」。只會改最後一局的累積結果，局數不變；五位玩家的分數變動加總必須為 0。可用上方「刪除最後一局」復原。</p>
+            <p class="manual-empty-note" id="manualEmptyNote">尚無局數，請先記錄至少一局後再更正累積分數。</p>
+            <div id="manualScoreGrid" class="manual-score-grid"></div>
+            <button type="button" class="manual-score-btn" id="manualScoreBtn" onclick="applyManualScoreCorrection()" disabled>更新累積分數</button>
+        </details>
     </div>
 </div>
 
@@ -938,6 +1035,7 @@
             mainBtn.textContent = '增加戰績';
             if (delBtn) delBtn.disabled = false;
         }
+        syncManualCorrectionUI();
     }
 
     // 同步目前草稿到雲端（背景執行，不阻塞畫面；未輸入過密碼時只做本機備份）
@@ -1030,6 +1128,7 @@
             draftId = null; draftSha = null; draftSynced = false; draftLocked = false;
             updateTable();
             applyLockUI();
+            syncManualCorrectionUI();
             updateSyncStatus('');
             document.getElementById('saveSessionBtn').style.display = 'none';
 
@@ -1511,6 +1610,7 @@
         PLAYERS.forEach(p => totalScores[p] += roundRes[p]);
         history.push({ res: roundRes, cumu: { ...totalScores } });
         updateTable();
+        syncManualCorrectionUI();
 
         // 當局分數確認後，自動語音播報這一局的輸贏（只唸有變動的人，沒下場的閒家不會被唸到）
         const deltaParts = PLAYERS.filter(p => roundRes[p] !== 0)
@@ -1551,6 +1651,151 @@
                 }).join("")}
             </tr>
         `).join("");
+        syncManualCorrectionUI();
+    }
+
+    // ── 手動更正：直接改「目前累積分數」，只改最後一局、不增加局數 ──
+    const SCORE_EPS = 1e-9;
+
+    function scoresAlmostEqual(a, b) {
+        return Math.abs(a - b) < SCORE_EPS;
+    }
+
+    function formatScoreNumber(n) {
+        if (!Number.isFinite(n)) return String(n);
+        const rounded = Math.round(n / SCORE_EPS) * SCORE_EPS;
+        const cleaned = Math.abs(rounded) < SCORE_EPS ? 0 : rounded;
+        return Number.isInteger(cleaned) ? String(cleaned) : String(cleaned);
+    }
+
+    function formatScoreDelta(n) {
+        const text = formatScoreNumber(n);
+        return n > SCORE_EPS ? '+' + text : text;
+    }
+
+    function parseManualScoreValue(raw) {
+        const text = String(raw ?? '').trim();
+        if (text === '') return { ok: false };
+        const value = Number(text);
+        if (!Number.isFinite(value)) return { ok: false };
+        return { ok: true, value };
+    }
+
+    function canEditManualScores() {
+        return !draftLocked && history.length > 0;
+    }
+
+    function syncManualCorrectionUI() {
+        const hint = document.getElementById('manualCorrectHint');
+        const emptyNote = document.getElementById('manualEmptyNote');
+        const btn = document.getElementById('manualScoreBtn');
+        const details = document.getElementById('manualCorrectDetails');
+        const enabled = canEditManualScores();
+
+        if (hint) hint.hidden = history.length === 0;
+        if (emptyNote) emptyNote.hidden = history.length > 0;
+        if (btn) btn.disabled = !enabled;
+
+        if (details && details.open) {
+            renderManualScoreInputs();
+        } else {
+            document.querySelectorAll('.manual-score-input').forEach(inp => {
+                inp.disabled = !enabled;
+                inp.value = totalScores[inp.dataset.player];
+            });
+        }
+    }
+
+    // 開啟「手動更正」摺疊區時，把每個人目前的累積分數填進輸入框。
+    function renderManualScoreInputs() {
+        const grid = document.getElementById('manualScoreGrid');
+        if (!grid) return;
+        const enabled = canEditManualScores();
+        grid.innerHTML = '';
+        PLAYERS.forEach(p => {
+            const row = document.createElement('div');
+            row.className = 'manual-score-row';
+            const label = document.createElement('label');
+            label.textContent = p;
+            const input = document.createElement('input');
+            input.type = 'number';
+            input.step = 'any';
+            input.inputMode = 'decimal';
+            input.className = 'manual-score-input';
+            input.dataset.player = p;
+            input.value = totalScores[p];
+            input.disabled = !enabled;
+            row.appendChild(label);
+            row.appendChild(input);
+            grid.appendChild(row);
+        });
+        const btn = document.getElementById('manualScoreBtn');
+        if (btn) btn.disabled = !enabled;
+        const hint = document.getElementById('manualCorrectHint');
+        const emptyNote = document.getElementById('manualEmptyNote');
+        if (hint) hint.hidden = history.length === 0;
+        if (emptyNote) emptyNote.hidden = history.length > 0;
+    }
+
+    // 更正只改最後一局：delta 加進 last.res，並把 last.cumu / totalScores 改成新累積分數。
+    // 不新增 history 列，也不觸發放炮後的自動換閒家。
+    function applyManualScoreCorrection() {
+        if (draftLocked) { alert('🔒 此場已在其他裝置完成結算，請重新整理頁面開始新場次。'); return; }
+        if (history.length === 0) { alert('尚無局數，無法手動更正。請先記錄至少一局。'); return; }
+
+        if (document.querySelectorAll('.manual-score-input').length !== PLAYERS.length) {
+            renderManualScoreInputs();
+        }
+
+        const newCumu = {};
+        const delta = {};
+        let changed = false;
+        let hasInvalid = false;
+        let deltaSum = 0;
+        let newSum = 0;
+        let currentSum = 0;
+
+        PLAYERS.forEach(p => {
+            currentSum += Number(totalScores[p]) || 0;
+            const inp = document.querySelector('.manual-score-input[data-player="' + p + '"]');
+            const parsed = parseManualScoreValue(inp ? inp.value : '');
+            if (!parsed.ok) { hasInvalid = true; return; }
+            newCumu[p] = parsed.value;
+            delta[p] = parsed.value - totalScores[p];
+            if (!scoresAlmostEqual(delta[p], 0)) changed = true;
+            deltaSum += delta[p];
+            newSum += parsed.value;
+        });
+
+        if (hasInvalid) return alert('有欄位不是有效數字，請檢查');
+        if (!changed) return alert('數字沒有變動，不用更新');
+        if (!scoresAlmostEqual(deltaSum, 0)) {
+            return alert('五位玩家的分數變動總和必須為 0，目前總和差 ' + formatScoreDelta(deltaSum) + '，請再檢查後送出。');
+        }
+        if (scoresAlmostEqual(currentSum, 0) && !scoresAlmostEqual(newSum, 0)) {
+            return alert('五位玩家更正後的累積分數加總必須為 0，目前總和差 ' + formatScoreDelta(newSum) + '，請再檢查後送出。');
+        }
+
+        const confirmLines = PLAYERS.map(p => {
+            return p + '：' + formatScoreNumber(totalScores[p]) + ' → ' + formatScoreNumber(newCumu[p]) + '（' + formatScoreDelta(delta[p]) + '）';
+        });
+        if (!confirm('確定要更正累積分數嗎？\n\n' + confirmLines.join('\n') + '\n\n局數不會增加，只會改最後一局的累積結果。')) return;
+
+        const last = history[history.length - 1];
+        if (!last.res) last.res = {};
+        if (!last.cumu) last.cumu = {};
+        PLAYERS.forEach(p => {
+            last.res[p] = (Number(last.res[p]) || 0) + delta[p];
+            last.cumu[p] = newCumu[p];
+            totalScores[p] = newCumu[p];
+        });
+
+        updateTable();
+        if (!draftId) draftId = generateDraftId();
+        saveDraftLocal();
+        trySyncDraftCloud();
+        renderManualScoreInputs();
+        alert('✅ 已更新累積分數！');
     }
 
     function deleteLast() {
@@ -1560,6 +1805,7 @@
             let last = history.pop();
             PLAYERS.forEach(p => totalScores[p] -= last.res[p]);
             updateTable();
+            syncManualCorrectionUI();
             if (history.length === 0) {
                 document.getElementById('saveSessionBtn').style.display = 'none';
                 clearDraftLocal();
@@ -1637,6 +1883,7 @@
 
         assignSeats();
         updateTable();
+        syncManualCorrectionUI();
         document.getElementById('saveSessionBtn').style.display = history.length ? 'block' : 'none';
         saveDraftLocal();
     }
@@ -1685,6 +1932,7 @@
 
         const hasPendingDraft = await checkForDraft();
         if (!hasPendingDraft) assignSeats();
+        syncManualCorrectionUI();
     }
 
     init();
