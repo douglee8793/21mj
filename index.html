@@ -1211,6 +1211,11 @@
         el.classList.toggle('open');
     }
 
+    const STATS_DISPLAY_NAMES = { "周樹偉": "周樹偉（詐一）" };
+    function statsName(p) {
+        return STATS_DISPLAY_NAMES[p] || p;
+    }
+
     function renderStats(sessions) {
         const body = document.getElementById('panelBody');
         if (!sessions || sessions.length === 0) {
@@ -1257,7 +1262,7 @@
             const avgSign = avg >= 0 ? '+' : '';
             const rank = ['🥇','🥈','🥉'][i] || `${i+1}.`;
             return `<div class="stat-row">
-                <span class="stat-name">${rank} ${p}</span>
+                <span class="stat-name">${rank} ${statsName(p)}</span>
                 <span style="text-align:right;line-height:1.6">
                     <span class="stat-val ${cls}">${sign}${sc}</span><br>
                     <span style="font-size:12px;color:#aaa;">贏錢率 ${played[p] ? Math.round(wins[p]/played[p]*100) : 0}%（${wins[p]}/${played[p]}）</span>
@@ -1270,7 +1275,7 @@
             const ywinner = PLAYERS.reduce((a, b) => yd.scores[a] > yd.scores[b] ? a : b);
             return `<div class="stat-row">
                 <span class="stat-name">${yr}年（${yd.count}場）</span>
-                <span style="color:var(--green);font-weight:bold;">🏆 ${ywinner}</span>
+                <span style="color:var(--green);font-weight:bold;">🏆 ${statsName(ywinner)}</span>
             </div>`;
         }).join('');
 
