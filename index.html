@@ -1211,7 +1211,7 @@
         el.classList.toggle('open');
     }
 
-    const STATS_DISPLAY_NAMES = { "周樹偉": "周樹偉（詐一）" };
+    const STATS_DISPLAY_NAMES = { "周樹偉": "周樹偉（詐1）" };
     function statsName(p) {
         return STATS_DISPLAY_NAMES[p] || p;
     }
@@ -1275,7 +1275,7 @@
             const ywinner = PLAYERS.reduce((a, b) => yd.scores[a] > yd.scores[b] ? a : b);
             return `<div class="stat-row">
                 <span class="stat-name">${yr}年（${yd.count}場）</span>
-                <span style="color:var(--green);font-weight:bold;">🏆 ${statsName(ywinner)}</span>
+                <span style="color:var(--green);font-weight:bold;">🏆 ${ywinner}</span>
             </div>`;
         }).join('');
 
